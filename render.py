@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Render the 6 December 2026 world-news front page as entry.png.
+"""Draw the 6 December 2026 world-news front page into entry.png.
 
-Deterministic, local dev tool only (Pillow). Run: python3 render.py
-Output: entry.png, 1024x1024 PNG, under 1 MiB.
+A local dev tool only (needs Pillow). Run: python3 render.py
+Writes entry.png, 1024x1024, under 1 MiB.
 
-Layout: broadsheet masthead, six panels (2 columns x 3 rows) each with a
-flat pictogram, kicker, headline and body, plus a dark ALSO TODAY footer.
-Every headline and body is word-wrapped against the real font and capped
-so nothing is ever truncated.
+The page: a broadsheet masthead, six panels in a 2-by-3 grid — each one
+a flat pictogram plus kicker, headline and body — and a dark ALSO TODAY
+footer. Headlines and bodies are wrapped against the real font and
+capped, so nothing is ever cut off.
 """
 
 import math
@@ -37,24 +37,32 @@ def font(path, size):
 
 
 def wrap(draw, text, fnt, width):
-    """Greedy word wrap measured with the real font."""
+    """Break text into lines that fit, measuring with the real font.
+
+    Greedy: keep adding words while the line still fits; when a word
+    would overflow, start a new line with it.
+    """
     words = text.split()
-    lines, cur = [], ""
-    for word in words:
-        trial = (cur + " " + word).strip()
-        if draw.textlength(trial, font=fnt) <= width:
-            cur = trial
-        else:
-            if cur:
-                lines.append(cur)
-            cur = word
-    if cur:
-        lines.append(cur)
+    lines = []
+    i = 0
+    while i < len(words):
+        line = words[i]
+        i += 1
+        while i < len(words):
+            candidate = line + " " + words[i]
+            if draw.textlength(candidate, font=fnt) <= width:
+                line = candidate
+                i += 1
+            else:
+                break
+        lines.append(line)
     return lines
 
 
-def draw_center(draw, cx, y, text, fnt, fill=INK):
-    draw.text((cx - draw.textlength(text, font=fnt) / 2, y), text, font=fnt, fill=fill)
+def text_centered(draw, cx, y, text, fnt, fill=INK):
+    """Draw text horizontally centred on cx."""
+    half = draw.textlength(text, font=fnt) / 2
+    draw.text((cx - half, y), text, font=fnt, fill=fill)
 
 
 # ---------------------------------------------------------------- pictograms
@@ -203,42 +211,61 @@ ALSO_TODAY = [
 
 
 def draw_panel(d, x, y, w, h, kicker, headline, body, pic, colour):
+    """One news panel: pictogram tile on the left, text on the right."""
     d.rectangle([x, y, x + w, y + h], fill=PANEL_BG, outline=PANEL_LINE, width=2)
-    icon = 128
     pad = 16
-    d.rectangle([x + pad, y + pad, x + pad + icon, y + pad + icon],
-                fill=(238, 233, 219))
+    icon = 128
+    tile = (x + pad, y + pad, x + pad + icon, y + pad + icon)
+    d.rectangle(tile, fill=(238, 233, 219))
     pic(d, x + pad + 8, y + pad + 8, icon - 16, colour)
-    tx = x + pad + icon + 14
-    tw = x + w - pad - tx
-    d.text((tx, y + pad + 2), kicker, font=font(SANS_B, 19), fill=RED)
-    hf = font(SERIF_B, 25)
-    lines = wrap(d, headline, hf, tw)
-    ly = y + pad + 30
-    for ln in lines[:2]:
-        d.text((tx, ly), ln, font=hf, fill=INK)
-        ly += 30
-    bf = font(SANS, 17)
-    blines = wrap(d, body, bf, tw)
-    by = ly + 6
-    for ln in blines[:4]:
-        d.text((tx, by), ln, font=bf, fill=(52, 50, 46))
-        by += 22
+    text_x = x + pad + icon + 14
+    text_w = x + w - pad - text_x
+    d.text((text_x, y + pad + 2), kicker, font=font(SANS_B, 19), fill=RED)
+    head_font = font(SERIF_B, 25)
+    head_lines = wrap(d, headline, head_font, text_w)
+    line_y = y + pad + 30
+    for ln in head_lines[:2]:
+        d.text((text_x, line_y), ln, font=head_font, fill=INK)
+        line_y += 30
+    body_font = font(SANS, 17)
+    body_lines = wrap(d, body, body_font, text_w)
+    body_y = line_y + 6
+    for ln in body_lines[:4]:
+        d.text((text_x, body_y), ln, font=body_font, fill=(52, 50, 46))
+        body_y += 22
+
+
+def draw_masthead(d):
+    """Broadsheet title, dateline and the rules around them."""
+    text_centered(d, W // 2, 30, "THE WORLD IN ONE DAY",
+                  font(SERIF_B, 58))
+    d.line([MARGIN, 108, W - MARGIN, 108], fill=RULE, width=3)
+    text_centered(d, W // 2, 122, "SUNDAY, 6 DECEMBER 2026",
+                  font(SANS_B, 26), fill=RED)
+    d.line([MARGIN, 162, W - MARGIN, 162], fill=RULE, width=3)
+
+
+def draw_footer(d, fy):
+    """Dark ALSO TODAY strip with the six short items in two columns."""
+    d.rectangle([MARGIN, fy, W - MARGIN, H - MARGIN], fill=(26, 26, 26))
+    d.text((MARGIN + 16, fy + 12), "ALSO TODAY",
+           font=font(SANS_B, 22), fill=(242, 196, 90))
+    item_font = font(SANS, 16)
+    col_w = (W - 2 * MARGIN - 32) // 2
+    for i, item in enumerate(ALSO_TODAY):
+        col, row = i % 2, i // 2
+        ix = MARGIN + 16 + col * col_w
+        iy = fy + 46 + row * 22
+        d.text((ix, iy), "•  " + item, font=item_font, fill=(240, 236, 224))
 
 
 def main():
     img = Image.new("RGB", (W, H), PAPER)
     d = ImageDraw.Draw(img)
 
-    # Masthead
-    draw_center(d, W // 2, 30, "THE WORLD IN ONE DAY",
-                font(SERIF_B, 58))
-    d.line([MARGIN, 108, W - MARGIN, 108], fill=RULE, width=3)
-    draw_center(d, W // 2, 122, "SUNDAY, 6 DECEMBER 2026",
-                font(SANS_B, 26), fill=RED)
-    d.line([MARGIN, 162, W - MARGIN, 162], fill=RULE, width=3)
+    draw_masthead(d)
 
-    # Six panels, 2 columns x 3 rows
+    # Six panels in a 2-by-3 grid.
     gap = 14
     pw = (W - 2 * MARGIN - gap) // 2
     ph = 222
@@ -249,18 +276,8 @@ def main():
         y = top + row * (ph + gap)
         draw_panel(d, x, y, pw, ph, kicker, headline, body, pic, colour)
 
-    # Footer: ALSO TODAY
     fy = top + 3 * ph + 2 * gap + 12
-    d.rectangle([MARGIN, fy, W - MARGIN, H - MARGIN], fill=(26, 26, 26))
-    d.text((MARGIN + 16, fy + 12), "ALSO TODAY",
-           font=font(SANS_B, 22), fill=(242, 196, 90))
-    ff = font(SANS, 16)
-    col_w = (W - 2 * MARGIN - 32) // 2
-    for i, item in enumerate(ALSO_TODAY):
-        col, row = i % 2, i // 2
-        ix = MARGIN + 16 + col * col_w
-        iy = fy + 46 + row * 22
-        d.text((ix, iy), "•  " + item, font=ff, fill=(240, 236, 224))
+    draw_footer(d, fy)
 
     img.save("entry.png", optimize=True)
     print("wrote entry.png")
